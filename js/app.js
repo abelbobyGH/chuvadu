@@ -2,10 +2,10 @@ import { t, lang, setLang, locale } from './i18n.js';
 import { state, save, wipe, dayKey } from './store.js';
 import { CATS, CONDS, NOTES, EXERCISES, ROUTINES, TIPS, byId } from './data/exercises.js';
 import { MOVES } from './data/moves.js';
-import { still, animate, heroArt } from './figure.js';
-import { todaySession, routineSession, minutes, blockedBy, conds } from './plan.js';
+import { still, stepArt, animate, heroArt } from './figure.js';
+import { todaySession, routineSession, minutes, blockedBy, conds, guide, spoken } from './plan.js';
 import { runPlayer } from './player.js';
-import { unlock, findVoice } from './sound.js';
+import { unlock, findVoice, say, hush, speaking } from './sound.js';
 import { icon } from './icons.js';
 
 const app = document.getElementById('app');
@@ -19,7 +19,8 @@ const scrolls = {};
 
 const feelNow = () => (state.feel.day === dayKey() ? state.feel.v : 'okay');
 const setSize = () => { document.documentElement.style.fontSize = { 1: '112.5%', 2: '125%', 3: '143.75%' }[state.size]; };
-const art = (ex, frame) => still(ex.move, ex.bg, frame);
+const art = (ex, ratio = 1) => still(ex.move, ex.bg, undefined, { ratio });
+const WIDE = 400 / 270, shape = (ex) => (ex.pos === 'floor' && !ex.flow ? 1.5 : 1); // someone lying down needs a wide picture
 const label = (r) => r[lang][0];
 
 // ---------- pieces ----------
@@ -43,7 +44,7 @@ const pages = {
       2: () => [1, 2, 3].map((a) => pick('active', a, t('a' + a), d.active === a)).join(''),
       3: () => ['sit', 'stand', 'floor'].map((p) => pick('place', p, t('p_' + p), d.place === p)).join(''),
       4: () => Object.entries(CONDS).map(([k, c]) => pick('conds', k, c[lang], d.conds?.includes(k), 'checkbox')).join('') + pick('conds', 'none', t('none'), d.conds?.length === 0, 'checkbox'),
-      5: () => `<ul class="plain">${[1, 2, 3, 4].map((i) => `<li>${t('w' + i)}</li>`).join('')}</ul>` + pick('warn', 'no', t('no'), d.warn === false) + pick('warn', 'yes', t('yes'), d.warn === true),
+      5: () => `<ul class="plain">${[1, 2, 3, 4, 5, 6].map((i) => `<li>${t('w' + i)}</li>`).join('')}</ul>` + pick('warn', 'no', t('no'), d.warn === false) + pick('warn', 'yes', t('yes'), d.warn === true),
     };
     const ready = [d.goal, d.active, d.place, d.conds, d.warn][n - 1] !== null;
     return `${top(t('ofQ', { a: n, b: 5 }), { back: true })}<form class="pad quiz" data-n="${n}"><div class="q-bar" aria-hidden="true"><b style="transform:scaleX(${n / 5})"></b></div>
@@ -51,7 +52,7 @@ const pages = {
       <div class="dock"><button class="btn" type="submit" ${ready ? '' : 'disabled'}>${t(n === 5 ? 'showPlan' : 'cont')}</button></div></form>`;
   },
   doctor() {
-    return `${top(t('safety'), { back: true })}<section class="pad doctor"><h2>${t('docT')}</h2><p>${t('docB')}</p>${conds().includes('swell') ? `<section class="alert"><h2>${t('swellT')}</h2><p>${t('swellB')}</p><p>${t('swellNow')}</p></section>` : ''}<p>${t('stopIf')}</p><a class="btn" href="#/exercises">${t('docLook')}</a><button class="btn quiet" data-a="doc-ok">${t('docOk')}</button></section>`;
+    return `${top(t('safety'), { back: true })}<section class="pad doctor"><h2>${t('docT')}</h2><p>${t('docB')}</p>${conds().includes('swell') ? `<section class="alert"><h2>${t('swellT')}</h2><p>${t('swellB')}</p><p>${t('swellNow')}</p></section>` : ''}<p>${t('stopIf')}</p><p>${t('backNow')}</p><a class="btn" href="#/exercises">${t('docLook')}</a><button class="btn quiet" data-a="doc-ok">${t('docOk')}</button></section>`;
   },
   today() {
     const h = new Date().getHours(), f = feelNow(), s = todaySession(f), cover = byId[s.cover];
@@ -60,7 +61,7 @@ const pages = {
     return `${top(t(h < 12 ? 'morning' : h < 16 ? 'afternoon' : 'evening'), { gear: true })}<div class="pad">
       ${doneToday ? `<p class="done-note">${icon('tick')}${t('doneToday')}</p>` : ''}
       <fieldset class="feel"><legend>${t('howFeel')}</legend><div>${['tired', 'okay', 'good'].map((k) => `<label><input type="radio" name="feel" value="${k}" ${k === f ? 'checked' : ''}><span>${t(k)}</span></label>`).join('')}</div></fieldset>
-      <section class="session" style="--bg:${cover.bg}"><div class="s-art">${art(cover)}</div><div class="s-body"><h2>${t('yourSession')}</h2><p>${t('mins', { n: minutes(s.ids) })}, ${t('nEx', { n: s.ids.length })}</p>
+      <section class="session" style="--bg:${cover.bg}"><div class="s-art">${art(cover, WIDE)}</div><div class="s-body"><h2>${t('yourSession')}</h2><p>${t('mins', { n: minutes(s.ids) })}, ${t('nEx', { n: s.ids.length })}</p>
       ${state.profile ? `<button class="btn big" data-a="play" data-id="today">${icon('play')}<span>${t('start')}</span></button>` : `<p>${t('quizCard')}</p><a class="btn big" href="#/quiz/1">${t('begin')}</a>`}</div></section>
       <ul class="rows">${s.ids.map((id) => row(byId[id])).join('')}</ul>
       <section class="tip"><h2>${t('tip')}</h2><p>${tip}</p></section></div>`;
@@ -77,18 +78,19 @@ const pages = {
     if (!e) return pages.exercises();
     const x = e[lang], bad = blockedBy(e), mine = conds().filter((c) => e.care[c]);
     const others = Object.keys(e.care).concat(Object.keys(e.avoid)).filter((c) => !conds().includes(c) && (c !== 'swell' || e.cat === 'back'));
-    return `${top(x.name, { back: true })}<article class="detail"><div class="stage" style="background:${e.bg}"><svg viewBox="0 0 400 400" role="img" aria-label="${esc(x.name)}"></svg><button class="stage-btn" data-a="anim"></button></div>
-      <div class="pad"><p class="lead">${x.why}</p>
+    return `${top(x.name, { back: true })}<article class="detail"><div class="stage"><svg style="background:${e.bg};aspect-ratio:${shape(e)}" role="img" aria-label="${esc(x.name)}"></svg><div class="stage-bar"><p class="doing" aria-hidden="true"></p><button class="stage-btn" data-a="anim"></button></div></div>
+      <div class="pad">${e.move.feel ? `<p class="feel-it"><i></i>${t('feelIt', { x: [...new Set(e.move.feel.map(([r]) => t('f_' + r)))].join(', ') })}</p>` : ''}<p class="lead">${x.why}</p>
       <p class="facts"><span>${t(e.pos)}</span><span>${t('l' + e.level)}</span>${e.need ? `<span>${t(e.need)}</span>` : ''}${e.sides ? `<span>${t('bothSides')}</span>` : ''}</p>
+      ${findVoice() ? `<button class="btn quiet listen" data-a="listen" data-id="${id}">${icon('sound')}<span>${t('listen')}</span></button>` : ''}
       ${bad ? `<section class="alert"><h2>${t('notForYou')}</h2><p>${NOTES[e.avoid[bad]][lang]}</p></section>` : ''}
       ${mine.length ? `<section class="alert soft"><h2>${t('forYou')}</h2>${mine.map((c) => `<p><b>${CONDS[c][lang]}:</b> ${NOTES[e.care[c]][lang]}</p>`).join('')}</section>` : ''}
-      ${e.flow ? `<h2>${t('poses', { n: x.steps.length })}</h2><ol class="steps poses">${x.steps.map(([n, s], i) => `<li><span class="thumb">${art(e, i)}</span><div><b>${n}</b>${s}</div></li>`).join('')}</ol>` : `<h2>${t('steps')}</h2><ol class="steps">${x.steps.map((s) => `<li>${s}</li>`).join('')}</ol>`}
-      <h2>${t('watch')}</h2><p>${x.watch}</p><h2>${t('easier')}</h2><p>${x.easier}</p><h2>${t('harder')}</h2><p>${x.harder}</p>
+      ${e.flow ? `<h2>${t('poses', { n: x.steps.length })}</h2><ol class="steps">${x.steps.map(([n, s], i) => `<li><span class="s-pic">${stepArt(e.move, e.bg, i, shape(e))}</span><div><b>${n}</b>${s}</div></li>`).join('')}</ol>` : `<h2>${t('steps')}</h2><ol class="steps">${x.steps.map((s, i) => `<li><span class="s-pic">${stepArt(e.move, e.bg, i, shape(e))}</span><div>${s}</div></li>`).join('')}</ol>`}
+      <h2>${t('watch')}</h2><p id="watch">${x.watch}</p><h2>${t('easier')}</h2><p>${x.easier}</p><h2>${t('harder')}</h2><p>${x.harder}</p>
       <h2>${t('safety')}</h2>${others.map((c) => `<p><b>${CONDS[c][lang]}:</b> ${NOTES[e.avoid[c] || e.care[c]][lang]}</p>`).join('')}<p>${t('stopIf')}</p></div>
       ${bad ? '' : `<div class="dock"><button class="btn" data-a="play" data-id="ex:${id}">${icon('play')}<span>${t('tryIt')}</span></button></div>`}</article>`;
   },
   routines() {
-    return `${top(t('routines'), { gear: true })}<div class="pad covers">${ROUTINES.map((r) => { const s = routineSession(r.id), c = byId[r.cover]; return `<a class="cover" href="#/routine/${r.id}" style="--bg:${c.bg}"><span class="c-art">${art(c)}</span><span class="c-body"><b>${label(r)}</b><small>${t('mins', { n: minutes(s.ids) })}, ${t('nEx', { n: s.warm.length + s.main.length + s.cool.length })}</small></span></a>`; }).join('')}</div>`;
+    return `${top(t('routines'), { gear: true })}<div class="pad covers">${ROUTINES.map((r) => { const s = routineSession(r.id), c = byId[r.cover]; return `<a class="cover" href="#/routine/${r.id}" style="--bg:${c.bg}"><span class="c-art">${art(c, WIDE)}</span><span class="c-body"><b>${label(r)}</b><small>${t('mins', { n: minutes(s.ids) })}, ${t('nEx', { n: s.warm.length + s.main.length + s.cool.length })}</small></span></a>`; }).join('')}</div>`;
   },
   routine(id) {
     const s = routineSession(id);
@@ -99,7 +101,8 @@ const pages = {
     return `${top(label(r), { back: true })}<div class="pad"><p class="lead">${r[lang][1]}</p><p class="facts"><span>${t('mins', { n: minutes(s.ids) })}</span></p>
       ${r.note ? `<p class="alert soft">${t(r.note)}</p>` : ''}${s.main.length ? '' : `<section class="alert"><h2>${t('notForYou')}</h2><p>${NOTES[byId[r.main[0]].avoid[blockedBy(byId[r.main[0]])]][lang]}</p></section>${r.instead ? `<a class="btn" href="#/routine/${r.instead}">${t('tryInstead', { x: label(ROUTINES.find((o) => o.id === r.instead)) })}</a>` : ''}`}
       ${s.main.length && s.out.length ? `<p class="alert soft">${t('left1', { x: s.out.map((x) => byId[x][lang].name).join(', ') })}</p>` : ''}
-      ${s.main.length ? part(t('warmup'), s.warm) + part(t('mainSet', { n: r.rounds }), s.main) + part(t('cooldown'), s.cool) : ''}
+      ${r.care ? `<section class="alert"><h2>${t('backDocT')}</h2><ul>${[1, 2, 3, 4].map((n) => `<li>${t('backDoc' + n)}</li>`).join('')}</ul><p><b>${t('backNow')}</b></p></section><h2>${t('backHowT')}</h2><ul class="dots">${[1, 2, 3].map((n) => `<li>${t('backHow' + n)}</li>`).join('')}</ul>` : ''}
+      ${s.main.length ? part(t('warmup'), s.warm) + part(r.rounds > 1 ? t('mainSet', { n: r.rounds }) : t('mainOne'), s.main) + part(t('cooldown'), s.cool) : ''}
       ${s.main.length ? `<a class="btn quiet" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">${t('share')}</a></div>
       <div class="dock"><button class="btn" data-a="play" data-id="${id}">${icon('play')}<span>${t('startSession')}</span></button></div>` : '</div>'}`;
   },
@@ -125,7 +128,7 @@ const pages = {
     const seg = (name, list, cur) => `<div class="seg">${list.map(([v, x]) => `<label><input type="radio" name="${name}" value="${v}" ${String(cur) === String(v) ? 'checked' : ''}><span>${x}</span></label>`).join('')}</div>`;
     return `${top(t('settings'), { back: true })}<div class="pad settings"><fieldset><legend>${t('language')}</legend>${seg('lang', [['ml', '<span lang="ml">മലയാളം</span>'], ['en', '<span lang="en">English</span>']], lang)}</fieldset>
       <fieldset><legend>${t('textSize')}</legend>${seg('size', [1, 2, 3].map((n) => [n, t('sz' + n)]), state.size)}</fieldset>
-      <label class="switch"><span><b>${t('voice')}</b><small>${findVoice() ? t('voiceOn') : t(lang === 'ml' ? 'voiceNo' : 'voiceNoEn')}</small></span><input type="checkbox" role="switch" name="voice" ${state.voice ? 'checked' : ''}></label>
+      <fieldset><legend>${t('voice')}</legend>${findVoice() ? seg('voice', ['full', 'name', 'off'].map((v) => [v, t('v_' + v)]), state.voice) : ''}<p class="note">${findVoice() ? t('vn_' + state.voice) : t(lang === 'ml' ? 'voiceNo' : 'voiceNoEn')}</p></fieldset>
       ${install ? `<button class="btn" data-a="install">${t('install')}</button>` : ios ? `<section><h2>${t('install')}</h2><p>${t('installIos')}</p></section>` : ''}
       <button class="btn quiet" data-a="redo">${t('redo')}</button><button class="btn quiet danger" data-a="erase">${t('erase')}</button><p class="note">${t('about')}</p>
       <dialog class="sheet" id="erase" aria-labelledby="eq"><h2 id="eq">${t('eraseQ')}</h2><p>${t('eraseN')}</p><button class="btn" data-a="erase-no">${t('cancel')}</button><button class="btn quiet danger" data-a="erase-yes">${t('eraseY')}</button></dialog></div>`;
@@ -145,7 +148,7 @@ function render(keep) {
   arg = arg && decodeURIComponent(arg);
   if (!state.lang && page !== 'welcome') page = 'welcome';
   if (!page) page = 'today';
-  player?.destroy(); player = null; anim?.pause(); anim = null;
+  player?.destroy(); player = null; hush(); anim?.pause(); anim = null;
   const tab = { ex: 'exercises', routine: 'routines', settings: '' }[page] ?? page;
   const bare = ['welcome', 'quiz', 'play', 'done', 'doctor'].includes(page);
   nav.hidden = bare;
@@ -174,7 +177,8 @@ function render(keep) {
   document.title = page === 'today' || page === 'welcome' ? `${t('app')}: ${t('tagline')}` : `${app.querySelector('h1')?.textContent}, ${t('app')}`;
   if (page === 'ex' && byId[arg]) {
     const e = byId[arg];
-    anim = animate(app.querySelector('.stage svg'), e.move, e.bg, { speed: e.flow ? 1.6 : 1 });
+    anim = animate(app.querySelector('.stage svg'), e.move, e.bg, { speed: e.flow ? 1.6 : 1, ratio: shape(e), onPhase: (w, n) => { app.querySelector('.doing').innerHTML = w ? `${t('m_' + w)}${n ? ` <b>${n}</b>` : ''}` : ''; } });
+    if (!e.move.frames.some((f) => f.go)) app.querySelector('.stage-bar').classList.add('bare');
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) anim.play();
     stageBtn();
   }
@@ -203,6 +207,18 @@ const acts = {
     if (!state.profile) { afterQuiz = id; return go('#/quiz/1'); }
     go(state.profile.warn && !state.profile.docOk ? '#/doctor' : '#/play/' + id);
   },
+  listen: (id) => {
+    if (speaking()) return hush();
+    const e = byId[id], b = app.querySelector('.listen'), li = app.querySelectorAll('.steps li'), bad = blockedBy(e);
+    const lines = [...(bad ? [{ kind: 'bad', head: t('notForYou'), text: NOTES[e.avoid[bad]][lang] }] : []), ...(e.flow ? e[lang].steps.map(([name, s], n) => ({ kind: 'step', n, text: `${name}. ${s}` })) : []), ...guide(e), { kind: 'stop', text: t('stopIf') }];
+    const face = (on) => { b.innerHTML = `${icon(on ? 'pause' : 'sound')}<span>${t(on ? 'listenOff' : 'listen')}</span>`; };
+    const mark = (el) => { app.querySelector('.said')?.classList.remove('said'); el?.classList.add('said'); };
+    face(say(lines.map(spoken), {
+      force: true,
+      onLine: (k) => { const l = lines[k]; mark(l.kind === 'step' ? li[l.n] : l.kind === 'watch' ? app.querySelector('#watch') : null); },
+      onDone: () => { if (b.isConnected) { face(false); mark(null); } },
+    }));
+  },
   anim: () => { anim.playing ? anim.pause() : anim.play(); stageBtn(); },
   'doc-ok': () => { save({ profile: { ...state.profile, docOk: true } }); location.replace('#/today'); },
   redo: () => { if (state.profile) Object.assign(draft, state.profile, { warn: null }); go('#/quiz/1'); },
@@ -217,7 +233,7 @@ app.addEventListener('change', (e) => {
   if (name === 'wlang') { setLang(value); render(true); app.querySelector(`[value=${value}]`).focus({ preventScroll: true }); }
   if (name === 'lang') switchLang(value);
   if (name === 'size') { save({ size: +value }); setSize(); }
-  if (name === 'voice') { save({ voice: checked }); }
+  if (name === 'voice') { save({ voice: value }); render(true); app.querySelector(`[name=voice][value=${value}]`).focus({ preventScroll: true }); }
   if (name === 'feel') { save({ feel: { day: dayKey(), v: value } }); render(true); app.querySelector(`[name=feel][value=${value}]`).focus({ preventScroll: true }); }
   if (name === 'sit' || name === 'noFloor') { filter[name] = checked; render(true); app.querySelector(`[name=${name}]`).focus({ preventScroll: true }); }
   if (name === 'was') {
@@ -250,6 +266,14 @@ app.addEventListener('submit', (e) => {
   save({ profile: { goal, active, place, conds: c, warn }, pace: 0 });
   const next = afterQuiz; afterQuiz = null;
   go(warn ? '#/doctor' : next && next !== 'today' ? (next.startsWith('ex:') ? '#/ex/' + next.slice(3) : '#/routine/' + next) : '#/today');
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden && !player) hush(); });
+// Phones load their voices a moment after the page, so redraw what depends on them.
+let hadVoice = !!findVoice();
+window.speechSynthesis?.addEventListener?.('voiceschanged', () => {
+  if (!!findVoice() === hadVoice) return;
+  hadVoice = !hadVoice;
+  if (['ex', 'settings', 'today', 'routines', 'routine'].includes(document.body.dataset.page)) render(true);
 });
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; });
 
