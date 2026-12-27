@@ -8,12 +8,19 @@ import { icon } from './icons.js';
 const SWAP = { right: 'left', left: 'right', 'വലത്തെ': 'ഇടത്തെ', 'ഇടത്തെ': 'വലത്തെ' };
 const mirror = (s) => s.replace(/right|left|വലത്തെ|ഇടത്തെ/g, (w) => SWAP[w]);
 
+// Exercises with a steady beat get a short tip now and then, since stopping for every
+// word would break the rhythm. Numbers are the exercise's own steps.
+const TIPS = { walk: [1, 2, 3], march: [1, 2, 3], 'seated-march': [1, 2, 3], 'heel-to-toe': [0, 1, 2], thiruvathira: ['s_clap', 's_small'], 'shoulder-rolls': ['s_roll', 3] };
+const TIP_EVERY = 10, SETTLE = 0.6; // seconds between tips, and before the first words
+
 // Runs one session. Time is measured from the clock, so a slow phone never
 // stretches an exercise. onEnd receives the seconds spent and whether it finished.
 export function runPlayer(root, ids, onEnd) {
   const steps = timeline(ids), count = ids.length;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let i = -1, left = 0, paused = false, last = performance.now(), spent = 0, anim, lock, over = false, beeped = 0, held = false;
+  // Talking her through: '' silent, 'soon' after the chime, 'on' with every movement, 'tips' now and then.
+  let coach = '', now = [], since = 0, tip = 0, tipAt = 0;
 
   root.innerHTML = `<section class="player">
     <header><button class="icon-btn" data-p="close" aria-label="${t('close')}">${icon('close')}</button><p class="p-count"></p><span class="icon-btn" aria-hidden="true"></span></header>
@@ -29,6 +36,44 @@ export function runPlayer(root, ids, onEnd) {
 
   const wake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch { /* not allowed right now */ } };
   const button = () => { $('[data-p=toggle]').innerHTML = `${icon(paused ? 'play' : 'pause')}<span>${t(paused ? 'play' : 'pause')}</span>`; };
+
+  // Say the movement as it starts, then count the hold down: "Hold, two, one".
+  function onPhase(w, n) {
+    const fresh = w !== now[0];
+    now = [w, n];
+    doing.innerHTML = w ? `${t('m_' + w)}${n ? ` <b>${n}</b>` : ''}` : '';
+    if (coach === 'on' && repDone(steps[i])) return; // tick() moves on, so start no new words
+    if (coach === 'on' && w) { since = performance.now(); speak(t(fresh || !n ? 'm_' + w : 'c_' + n)); }
+  }
+  // The picture stays with the voice, but never for long if the phone's voice gets stuck.
+  const wait = () => coach === 'on' && speaking() && performance.now() - since < 5000;
+  // With reduced motion the picture is still, except for changing poses as she is guided.
+  const moves = () => !calm || (!!coach && !TIPS[steps[i].ex.id]);
+  function startCoach(s) {
+    coach = s.type !== 'work' || s.ex.flow || !readsSteps() ? '' : 'soon';
+    if (!coach) return;
+    tip = 0; tipAt = SETTLE;
+    if (TIPS[s.ex.id]) return;
+    anim.restart(); // begin with the first movement, so voice and picture agree
+    if (!calm) svgBox.animate([{ opacity: 0.35 }, { opacity: 1 }], 350);
+  }
+  function talk(s) {
+    const gone = s.secs - left, tips = TIPS[s.ex.id];
+    if (coach === 'soon' && gone >= SETTLE) { coach = tips ? 'tips' : 'on'; if (!tips) { const [w, n] = now; now = []; onPhase(w, n); } }
+    if (coach === 'tips' && gone >= tipAt && left > 4 && !speaking()) {
+      const x = tips[tip++ % tips.length];
+      speak(typeof x === 'number' ? s.ex[lang].steps[x] : t(x));
+      tipAt = gone + TIP_EVERY;
+    }
+  }
+  // Guided exercises end with a finished repetition, never with a leg in the air.
+  let reps = 0, ended = false;
+  function repDone(s) {
+    const c = cycle(s.ex.move), r = Math.floor(anim.at / c);
+    if (left < -15 || (r > reps && left < c * 0.0006)) ended = true;
+    reps = r;
+    return ended;
+  }
 
   // In a flow such as Surya Namaskar the picture and the text follow the timer.
   const elapsed = () => { const s = steps[i]; return s.type === 'work' ? Math.min(s.secs * 1000 - 1, Math.max(0, (s.secs - left) * 1000 + (paused || held ? 0 : performance.now() - last))) : 0; };
@@ -96,10 +141,12 @@ export function runPlayer(root, ids, onEnd) {
       svgBox.replaceChildren(svg);
       svgBox.dataset.ex = s.ex.id;
       svgBox.style.background = s.ex.bg;
-      anim = animate(svg, s.ex.move, s.ex.bg, s.ex.flow ? { clock: elapsed } : { ratio: s.ex.pos === 'floor' ? 1.5 : 1, onPhase: (w, n) => { doing.innerHTML = w ? `${t('m_' + w)}${n ? ` <b>${n}</b>` : ''}` : ''; } });
+      now = [];
+      anim = animate(svg, s.ex.move, s.ex.bg, s.ex.flow ? { clock: elapsed } : { ratio: s.ex.pos === 'floor' ? 1.5 : 1, onPhase, wait, calm });
     }
     svgBox.classList.toggle('flip', s.side === 2 || s.type === 'switch');
-    if (!paused && !calm) anim.play();
+    reps = 0; ended = false; startCoach(s);
+    if (!moves()) anim.pause(); else if (!paused) anim.play();
     if (s.type === 'work') { chime([660, 880]); }
     else if (s.type === 'switch') speak(t('change'));
     else instruct(s);
@@ -118,7 +165,7 @@ export function runPlayer(root, ids, onEnd) {
     if (over || paused === v) return;
     paused = v; button();
     holdVoice(v);
-    if (v) { anim?.pause(); lock?.release?.(); } else { last = performance.now(); unlock(); wake(); if (!calm) anim?.play(); }
+    if (v) { anim?.pause(); lock?.release?.(); } else { last = performance.now(); unlock(); wake(); since = performance.now(); if (moves()) anim?.play(); }
   };
   function tick() {
     const now = performance.now(), dt = (now - last) / 1000;
@@ -132,7 +179,8 @@ export function runPlayer(root, ids, onEnd) {
       if (left < end && end > 0) { left = Math.min(was, end); held = true; }
     } else if (root.firstElementChild.classList.contains('talk') && left < LEAD) { left = LEAD; held = true; }
     if (s.type !== 'ready' && !(held && s.type === 'rest')) spent += dt;
-    if (left <= 0) show(i + 1); else draw();
+    talk(s);
+    if (coach === 'on' ? repDone(s) && !wait() : left <= 0) show(i + 1); else draw();
   }
   const timer = setInterval(tick, 100);
   const hidden = () => { if (document.hidden) pause(true); };
