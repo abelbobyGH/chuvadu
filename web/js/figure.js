@@ -316,27 +316,28 @@ export function stepArt(ex, bg, n, ratio = 1) {
 
 // clock: optional function giving the position in ms, so the picture can follow the
 // session timer. onPhase(word, seconds) reports what she is doing now.
-export function animate(svg, ex, bg, { clock, speed = 1, onPhase, ratio = 1 } = {}) {
+// wait() keeps her in the pose until the voice has finished; calm shows key poses only.
+export function animate(svg, ex, bg, { clock, speed = 1, onPhase, ratio = 1, wait, calm } = {}) {
   const id = 'k' + ++uid, arrows = (ex.arrows || []).map((a) => ({ ...a, pts: arrowPath(ex, a) }));
-  let raf = 0, at = 0, last = 0, said = '', fg, roll;
+  let raf = 0, at = 0, last = 0, life = 0, said = '', fg, roll;
   const mount = () => { svg.setAttribute('viewBox', view(ex, ratio)); svg.innerHTML = setting(ex, bg) + '<g></g>'; fg = svg.lastElementChild; roll = svg.querySelectorAll('.roll'); };
-  const phase = (w) => {
-    if (!onPhase) return;
+  // The word for this moment, and the seconds left when a pose is held for a while.
+  const words = (w) => {
     const f = ex.frames[w.i], held = w.still && holdOf(f) >= 1200;
     // During a short rest, name the movement that comes next.
     const next = () => { let n = (w.i + 1) % ex.frames.length; while (!ex.linear && holdOf(ex.frames[n]) === 0 && n !== w.i) n = (n + 1) % ex.frames.length; return ex.frames[n].go; };
-    const word = w.still ? f.at || (held ? 'hold' : next()) : ex.frames[w.to].go, secs = w.still && holdOf(f) >= 2000 ? Math.ceil(w.left / 1000) : 0, k = word + '|' + secs;
-    if (k !== said) { said = k; onPhase(word, secs); }
+    return [w.still ? f.at || (held ? 'hold' : next()) : ex.frames[w.to].go, w.still && holdOf(f) >= 2000 ? Math.ceil(w.left / 1000) : 0];
   };
+  const phase = (w) => { const p = words(w), k = p.join('|'); if (onPhase && k !== said) { said = k; onPhase(...p); } };
   const paint = (alive) => {
-    const w = locate(ex, at), j = build(ex, w, alive ? at : null), k = w.still ? 0 : w.t / w.span;
+    const w = locate(ex, at), j = build(ex, w, alive ? life : null), k = w.still ? 0 : w.t / w.span;
     // The arrow for the next movement appears before it starts and fades as it ends.
     const show = arrows.map((a) => {
       if (a.always) return drawArrow(a.pts, 1, a.size);
       const next = w.still && a.from === w.i ? Math.min(1, 1 - (w.left - 450) / 350) : !w.still && a.from === w.a && a.to === w.to ? Math.min(1, (1 - k) * 2.2) : 0;
       return next > 0.05 ? drawArrow(a.pts, next, a.size) : '';
     }).join('');
-    const b = at % 3900;
+    const b = life % 3900;
     fg.innerHTML = person(ex, j, id, { blink: alive && b > 3700 ? 1 : 0, feel: ex.feel ? j.glow : 0, arrows: show, guide: ex.guide != null && (w.still ? w.i === ex.guide : false) });
     if (ex.scroll) roll.forEach((g) => g.setAttribute('transform', `translate(${n1(-((at * ex.scroll) % PERIOD))} 0)`));
     phase(w);
@@ -344,9 +345,16 @@ export function animate(svg, ex, bg, { clock, speed = 1, onPhase, ratio = 1 } = 
   const tick = (now) => {
     if (!svg.isConnected) return;
     const gap = now - last;
-    if (gap >= 30) { at = clock ? clock() : at + Math.min(gap, 300) * speed; last = now; paint(true); }
+    if (gap >= 30) {
+      const step = Math.min(gap, 300) * speed, to = clock ? clock() : at + step;
+      if (clock || !wait?.() || words(locate(ex, to)).join('|') === said) at = to;
+      life += step; last = now;
+      if (!calm) paint(true);
+      else { const w = locate(ex, at), was = said; phase(w); if (said !== was) snap(w.still ? w.i : w.to); }
+    }
     raf = requestAnimationFrame(tick);
   };
+  const snap = (i) => { fg.innerHTML = person(ex, keyPose(ex, i), id); };
   mount(); paint(false);
   return {
     play() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); } },
@@ -354,7 +362,8 @@ export function animate(svg, ex, bg, { clock, speed = 1, onPhase, ratio = 1 } = 
     get playing() { return !!raf; },
     get at() { return at; },
     set at(v) { at = v; paint(false); },
-    snap(i) { fg.innerHTML = person(ex, keyPose(ex, i), id); },
+    restart() { at = 0; said = ''; paint(!calm); },
+    snap,
   };
 }
 

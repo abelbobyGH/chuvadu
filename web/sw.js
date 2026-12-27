@@ -1,6 +1,6 @@
 // Offline support: try the network first, fall back to the saved copy when the
 // connection is missing or slow.
-const CACHE = 'chuvadu-4';
+const CACHE = 'chuvadu-5';
 const FILES = ['./', 'css/app.css', 'manifest.webmanifest', 'icons/icon-192.png',
   ...['app', 'body', 'figure', 'i18n', 'icons', 'plan', 'player', 'sound', 'store', 'data/exercises', 'data/moves'].map((f) => `js/${f}.js`)];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
