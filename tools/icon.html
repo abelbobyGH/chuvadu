@@ -1,3 +1,9 @@
-<!doctype html><style>body{margin:0;background:#0F5A49}svg{display:block;width:512px;height:512px}</style><script type="module">
-import {drawFigure,joints} from './js/figure.js';import {MOVES} from './js/data/moves.js';
-document.body.innerHTML=`<svg viewBox="0 0 400 400"><rect width="400" height="400" fill="#0F5A49"/><circle cx="200" cy="200" r="150" fill="#FADB95"/><g transform="translate(-24 14) scale(1.02)">${drawFigure(joints(MOVES.thiruvathira.frames[1]),'bun','ic')}</g></svg>`</script><body></body>
+<!doctype html><meta charset="utf-8"><title>App icon</title>
+<!-- To redraw the icons: copy this file into web/, open it with ?s=512 (or 192, 180) and save the picture at that size. -->
+<style>body{margin:0;background:#0F5A49;overflow:hidden}svg{display:block}</style><body></body><script type="module">
+import {drawFigure} from './js/body.js';import {joints} from './js/figure.js';import {MOVES} from './js/data/moves.js';
+const s=new URLSearchParams(location.search).get('s')||512;
+document.body.innerHTML=`<svg viewBox="0 0 400 400" width="${s}" height="${s}"><defs><clipPath id="sun"><path d="M0 0H400V200H362A162 162 0 0 1 38 200H0Z"/></clipPath></defs>
+<rect width="400" height="400" fill="#0F5A49"/><circle cx="200" cy="200" r="162" fill="#FADB95"/>
+<g clip-path="url(#sun)"><g transform="translate(-41 -4) scale(1.32)">${drawFigure(joints(MOVES.thiruvathira.frames[1]),'bun','ic',MOVES.thiruvathira.opt)}</g></g></svg>`;
+</script>

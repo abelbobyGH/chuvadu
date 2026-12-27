@@ -23,13 +23,49 @@ export const findVoice = () => {
   return lang === 'ml' ? is('ml') : is('en-in') || is('en');
 };
 synth?.getVoices();
-export function speak(text) {
-  if (!state.voice || !synth) return;
-  const v = findVoice();
-  if (!v) return;
-  synth.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.voice = v; u.lang = v.lang; u.rate = 0.9;
-  synth.speak(u);
+
+// Reads lines one after another. Short lines matter: some phones cut off long
+// speech. onLine(k) runs as each line starts, onDone once at the end or when stopped.
+let job = null;
+export const speaking = () => !!job;
+export const readsSteps = () => state.voice === 'full' && !!findVoice();
+export function say(lines, { onLine, onDone, force } = {}) {
+  hush();
+  if (!synth || !lines.length || (state.voice === 'off' && !force) || !findVoice()) return false;
+  job = { lines, k: 0, onLine, onDone };
+  line();
+  return true;
 }
-export const hush = () => synth?.cancel();
+function line() {
+  const me = job, k = me.k, text = me.lines[k], v = findVoice();
+  const live = () => job === me && me.k === k && !me.held;
+  const next = () => { if (!live()) return; clearTimeout(me.timer); if (++me.k < me.lines.length) line(); else hush(); };
+  const u = me.u = new SpeechSynthesisUtterance(text);
+  if (v) { u.voice = v; u.lang = v.lang; }
+  u.rate = 0.9;
+  u.onend = next;
+  u.onerror = () => { if (live()) hush(); };
+  me.onLine?.(k);
+  synth.speak(u);
+  // If the phone stays silent or never reports the end, move on by ourselves.
+  clearTimeout(me.timer);
+  me.timer = setTimeout(() => {
+    if (!live()) return;
+    if (!synth.speaking) return hush();
+    me.timer = setTimeout(next, text.length * 200 + 2000);
+  }, 4000);
+}
+export const speak = (text) => say([text]);
+export function hush() {
+  const old = job;
+  job = null;
+  clearTimeout(old?.timer);
+  if (synth?.speaking || synth?.pending) synth.cancel();
+  old?.onDone?.();
+}
+// Pausing starts the current line again on return, so no instruction is half heard.
+export function holdVoice(on) {
+  if (!job || !!job.held === on) return;
+  job.held = on;
+  if (on) { clearTimeout(job.timer); synth.cancel(); } else { job = { ...job }; line(); }
+}

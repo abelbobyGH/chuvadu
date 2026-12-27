@@ -1,9 +1,27 @@
-import { EXERCISES, byId, ROUTINES } from './data/exercises.js';
+import { EXERCISES, NOTES, byId, ROUTINES } from './data/exercises.js';
 import { state } from './store.js';
+import { t, lang } from './i18n.js';
+import { readsSteps } from './sound.js';
 
-const GOALS = { strong: ['strength'], steady: ['balance', 'strength'], loose: ['stretch', 'yoga', 'chair'], back: ['back'], heart: ['cardio'], core: ['core', 'strength'] };
+const GOALS = { strong: ['strength'], steady: ['balance', 'strength'], loose: ['stretch', 'yoga', 'chair'], heart: ['cardio'], core: ['core', 'strength'] };
+// For a sore back, strength for the hips, tummy and back matters more than stretching
+// (see docs/back-care-research.md): one easing move, then strength, then walking.
+const BACK = ['hip-hinge', 'wall-plank', 'chest-lift', 'bridge', 'bird-dog', 'back-leg-lift', 'heel-slide', 'sit-to-stand', 'side-leg-raise', 'shoulder-blades'];
+const EASE = ['pelvic-tilt', 'knee-to-chest', 'wall-slide', 'shoulder-rolls'];
 export const conds = () => state.profile?.conds || [];
 export const blockedBy = (ex) => conds().find((c) => ex.avoid[c]);
+// What the voice reads before an exercise: the steps, the mistake to avoid, then
+// advice for her own health answers. A flow reads its poses as they happen.
+export function guide(ex) {
+  const x = ex[lang], own = [...new Set(conds().filter((c) => ex.care[c]).map((c) => ex.care[c]))];
+  return [
+    ...(ex.flow ? [] : x.steps.map((text, n) => ({ kind: 'step', n, text }))),
+    { kind: 'watch', head: t('watch'), text: x.watch },
+    ...own.map((n) => ({ kind: 'own', head: t('forYou'), text: NOTES[n][lang] })),
+  ];
+}
+export const spoken = (l) => (l.head ? `${l.head}. ${l.text}` : l.text);
+export const LEAD = 5; // seconds to get into place once the voice has finished
 const REST = 12, SWITCH = 6, READY = 8;
 const workSecs = () => 30 + (state.profile && state.profile.active > 1 ? 10 : 0) + state.pace * 10;
 
@@ -33,8 +51,15 @@ export function todaySession(feel = 'okay', date = new Date()) {
   const pool = shuffle(EXERCISES.filter((e) => ok(e) && !used.has(e.id)), seed);
   const total = { tired: 3, okay: 5, good: 7 }[feel];
   const cats = GOALS[p.goal];
-  const mine = pool.filter((e) => cats.includes(e.cat)).slice(0, Math.ceil(total * 0.6));
-  const rest = pool.filter((e) => !mine.includes(e));
+  const share = Math.ceil(total * 0.6);
+  const mine = p.goal === 'back'
+    ? [...pool.filter((e) => BACK.includes(e.id)).slice(0, share), ...pool.filter((e) => EASE.includes(e.id)).slice(0, 1)]
+    : pool.filter((e) => cats.includes(e.cat)).slice(0, share);
+  let rest = pool.filter((e) => !mine.includes(e));
+  if (p.goal === 'back') {
+    const rank = (e) => (e.id === 'walk' ? 0 : ['strength', 'core', 'balance', 'cardio'].includes(e.cat) ? 1 : EASE.includes(e.id) ? 3 : 2);
+    rest = rest.map((e, i) => [rank(e), i, e]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+  }
   const main = [...mine, ...rest].slice(0, total);
   const order = { stand: 0, sit: 1, floor: 2 };
   main.sort((a, b) => order[a.pos] - order[b.pos]);
@@ -61,4 +86,14 @@ export function timeline(ids) {
   });
   return out;
 }
-export const minutes = (ids) => Math.max(1, Math.round(timeline(ids).reduce((a, s) => a + s.secs, 0) / 60));
+// Reading time is an estimate, since every phone voice has its own speed.
+const readSecs = (text) => text.length / (lang === 'ml' ? 11 : 14);
+function voiceSecs(ids) {
+  if (!readsSteps()) return 0;
+  return [...new Set(ids)].reduce((sum, id) => {
+    const ex = byId[id], talk = readSecs(guide(ex).map(spoken).join(' ')) + 2;
+    const poses = ex.flow ? ex[lang].steps.reduce((a, [n, x]) => a + Math.max(0, readSecs(n + x) - 4), 0) * (ex.sides ? 2 : 1) : 0;
+    return sum + Math.max(0, talk + LEAD - REST) + poses;
+  }, 0);
+}
+export const minutes = (ids) => Math.max(1, Math.round((timeline(ids).reduce((a, s) => a + s.secs, 0) + voiceSecs(ids)) / 60));
