@@ -1,0 +1,14 @@
+{
+  "name": "Chuvadu: exercise for women over 50",
+  "short_name": "Chuvadu",
+  "description": "Safe, illustrated home exercises for women over 50, in English and Malayalam.",
+  "id": "./", "start_url": "./#/today", "scope": "./",
+  "display": "standalone", "orientation": "any",
+  "background_color": "#FFFFFF", "theme_color": "#FFFFFF",
+  "categories": ["health", "fitness", "lifestyle"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

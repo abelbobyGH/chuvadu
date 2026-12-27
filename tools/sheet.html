@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Illustration sheet</title>
+<style>body{margin:0;font:12px sans-serif;display:grid;grid-template-columns:repeat(var(--c,7),1fr);gap:6px;padding:6px}svg{width:100%;display:block;border-radius:10px}</style>
+<script type="module">
+import {still} from './js/figure.js'; import {MOVES} from './js/data/moves.js';
+const q=new URLSearchParams(location.search); const only=q.get('only')?.split(','); document.body.style.setProperty('--c',q.get('c')||7);
+for(const [k,m] of Object.entries(MOVES)){ if(only&&!only.includes(k))continue; for(const f of (q.get('all')?m.frames.keys():[m.key]))document.body.insertAdjacentHTML('beforeend',`<div>${still(m,'#DDEBE2',f)}${k} ${f}</div>`)}
+</script><body></body>
